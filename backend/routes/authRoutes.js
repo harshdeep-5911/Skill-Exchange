@@ -12,10 +12,29 @@ import {
   otpMatches,
   passwordProblem,
   sendOtpEmail,
+  EmailSendError,
 } from "../utils/verification.js";
 import { recordCredit } from "../utils/ledger.js";
 
 const router = express.Router();
+
+// The code was saved but couldn't be emailed: lift the resend cooldown so the user can
+// retry right away, and tell them clearly instead of failing with a generic error.
+// Sends the code; if it fails, the error carries the user so the catch block can reset the cooldown.
+async function sendCode(user, otp, purpose) {
+  try {
+    return await sendOtpEmail(user.email, user.name, otp, purpose);
+  } catch (err) {
+    err.user = user;
+    throw err;
+  }
+}
+
+async function emailFailed(res, user, err) {
+  user.otpSentAt = undefined;
+  await user.save().catch(() => {});
+  return res.status(503).json({ message: err.message });
+}
 
 // Case-insensitive lookup, so "Me@Gmail.com" and "me@gmail.com" are the same account.
 const findByEmail = (email) => User.findOne({ email }).collation({ locale: "en", strength: 2 });
@@ -57,10 +76,11 @@ router.post("/signup", async (req, res) => {
     }
     const otp = issueOtp(user);
     await user.save();
-    const { sent } = await sendOtpEmail(email, name, otp);
+    const { sent } = await sendCode(user, otp);
 
     res.status(201).json({ message: "Check your email for a verification code.", email, emailSent: sent });
   } catch (error) {
+    if (error instanceof EmailSendError) return emailFailed(res, error.user, error);
     console.error("Signup error:", error.message);
     res.status(500).json({ message: "Couldn't create your account. Try again." });
   }
@@ -120,9 +140,10 @@ router.post("/resend-otp", async (req, res) => {
 
     const otp = issueOtp(user);
     await user.save();
-    const { sent } = await sendOtpEmail(user.email, user.name, otp);
+    const { sent } = await sendCode(user, otp);
     res.json({ message: "A new code is on its way.", emailSent: sent });
   } catch (error) {
+    if (error instanceof EmailSendError) return emailFailed(res, error.user, error);
     console.error("Resend code error:", error.message);
     res.status(500).json({ message: "Couldn't send a new code. Try again." });
   }
@@ -167,9 +188,10 @@ router.post("/forgot-password", async (req, res) => {
 
     const otp = issueOtp(user, "reset");
     await user.save();
-    const { sent } = await sendOtpEmail(user.email, user.name, otp, "reset");
+    const { sent } = await sendCode(user, otp, "reset");
     res.json({ ...reply, emailSent: sent });
   } catch (error) {
+    if (error instanceof EmailSendError) return emailFailed(res, error.user, error);
     console.error("Forgot password error:", error.message);
     res.status(500).json({ message: "Couldn't send a reset code. Try again." });
   }

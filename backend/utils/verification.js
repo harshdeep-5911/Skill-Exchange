@@ -65,40 +65,99 @@ export function issueOtp(user, purpose = "verify") {
   return otp;
 }
 
+export const EMAIL_TIMEOUT_MS = 10 * 1000; // never let a signup wait longer than this for email
+
+// Thrown when the code couldn't be emailed. `message` is safe to show to the user.
+export class EmailSendError extends Error {
+  constructor(reason) {
+    super("We couldn't send the email right now. Please try again in a minute.");
+    this.name = "EmailSendError";
+    this.reason = reason; // technical detail, for the server log only
+  }
+}
+
+// "SkillLink <hi@example.com>" or "hi@example.com" -> { name, email }
+function parseSender(value = "") {
+  const m = String(value).match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
+  return m ? { name: m[1].trim() || "SkillLink", email: m[2].trim() } : { name: "SkillLink", email: String(value).trim() };
+}
+
+// Production (e.g. Render, where outgoing SMTP is blocked): Brevo's HTTPS API.
+async function sendViaBrevo({ to, toName, subject, text, html }) {
+  const sender = parseSender(process.env.EMAIL_FROM || process.env.EMAIL_USER);
+  if (!sender.email) throw new Error("EMAIL_FROM is not set");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EMAIL_TIMEOUT_MS);
+  try {
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": process.env.BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sender, to: [{ email: to, name: toName }], subject, textContent: text, htmlContent: html }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(`Brevo ${res.status}: ${body.message || body.code || res.statusText}`);
+    }
+  } catch (err) {
+    throw err.name === "AbortError" ? new Error(`Brevo didn't respond within ${EMAIL_TIMEOUT_MS / 1000}s`) : err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Local development fallback: SMTP (e.g. Gmail with an App Password).
 let transporter;
 function getTransporter() {
   if (!transporter) {
     transporter = nodemailer.createTransport({
       service: process.env.EMAIL_SERVICE || "gmail",
       auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS },
+      connectionTimeout: EMAIL_TIMEOUT_MS,
+      greetingTimeout: EMAIL_TIMEOUT_MS,
+      socketTimeout: EMAIL_TIMEOUT_MS,
     });
   }
   return transporter;
 }
 
-// Emails the code. Returns { sent: true } or, in development only, prints the code
-// to the backend terminal when email can't be sent, so you can still test signup.
+async function sendViaSmtp({ to, subject, text, html }) {
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) throw new Error("EMAIL_USER / EMAIL_PASS not set");
+  // nodemailer's own timeouts don't cover every stage, so cap the whole send as well.
+  await withTimeout(
+    getTransporter().sendMail({ from: `"SkillLink" <${process.env.EMAIL_USER}>`, to, subject, text, html }),
+    EMAIL_TIMEOUT_MS
+  ).catch((err) => {
+    throw err.message === "timeout" ? new Error(`SMTP didn't respond within ${EMAIL_TIMEOUT_MS / 1000}s`) : err;
+  });
+}
+
+// Emails the code. Uses Brevo when BREVO_API_KEY is set, otherwise SMTP.
+// Returns { sent: true }. On failure it throws EmailSendError, except in development,
+// where it prints the code to the backend terminal so you can still test signup.
 export async function sendOtpEmail(email, name, otp, purpose = "verify") {
   const reset = purpose === "reset";
   const what = reset ? "password reset code" : "verification code";
   const ignore = reset ? "If you didn't ask to reset your password, you can ignore this email." : "If you didn't sign up, you can ignore this email.";
-  try {
-    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) throw new Error("EMAIL_USER / EMAIL_PASS not set");
-    await getTransporter().sendMail({
-      from: `"SkillLink" <${process.env.EMAIL_USER}>`,
-      to: email,
-      subject: `${otp} is your SkillLink ${what}`,
-      text: `Hi ${name || "there"},\n\nYour SkillLink ${what} is ${otp}. It expires in 10 minutes.\n\n${ignore}`,
-      html: `<div style="font-family:Arial,sans-serif;font-size:15px;color:#161A33">
+  const message = {
+    to: email,
+    toName: name || email,
+    subject: `${otp} is your SkillLink ${what}`,
+    text: `Hi ${name || "there"},\n\nYour SkillLink ${what} is ${otp}. It expires in 10 minutes.\n\n${ignore}`,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px;color:#161A33">
         <p>Hi ${escapeHtml(name || "there")},</p>
         <p>Your SkillLink ${what} is:</p>
         <p style="font-size:28px;font-weight:700;letter-spacing:6px;margin:16px 0">${otp}</p>
         <p>It expires in 10 minutes. ${ignore}</p></div>`,
-    });
+  };
+  const via = process.env.BREVO_API_KEY ? "brevo" : "smtp";
+  try {
+    await (via === "brevo" ? sendViaBrevo(message) : sendViaSmtp(message));
     return { sent: true };
   } catch (err) {
-    if (process.env.NODE_ENV === "production") throw err;
-    console.warn(`\n[email] Could not send email (${err.message}).`);
+    console.error(`[email] ${via} send to ${email} failed: ${err.message}`);
+    // Only plain local development (no Brevo, not production) may fall back to printing the code.
+    if (via === "brevo" || process.env.NODE_ENV === "production") throw new EmailSendError(err.message);
     console.warn(`[email] DEV ONLY: ${what} for ${email} is ${otp}\n`);
     return { sent: false };
   }

@@ -71,7 +71,8 @@ npm run dev              # http://localhost:5000 (or the PORT in .env)
 | `MONGO_URI` | MongoDB connection string, including a database name, e.g. `.../skill-exchange` |
 | `JWT_SECRET` | Long random string used to sign logins. Generate one with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Cloudinary account, for profile photos |
-| `EMAIL_SERVICE`, `EMAIL_USER`, `EMAIL_PASS` | Email account that sends verification codes. For Gmail, use an [App Password](https://support.google.com/accounts/answer/185833), not your normal password |
+| `BREVO_API_KEY`, `EMAIL_FROM` | Sends verification codes through [Brevo](https://www.brevo.com)'s HTTP API. Use this in production: hosts like Render block outgoing SMTP. `EMAIL_FROM` must be a sender verified in Brevo, e.g. `SkillLink <you@example.com>` |
+| `EMAIL_SERVICE`, `EMAIL_USER`, `EMAIL_PASS` | Fallback for local development when `BREVO_API_KEY` is empty. For Gmail, use an [App Password](https://support.google.com/accounts/answer/185833), not your normal password. Without either, codes are printed in the backend terminal (development only) |
 | `PORT` | Optional. Defaults to 5000 |
 | `CLIENT_URL` | Optional. The frontend's address, for CORS. Defaults to `http://localhost:3000` |
 
@@ -90,7 +91,8 @@ Restart `npm start` after changing `frontend/.env`.
 
 - **Backend (e.g. Render):** root directory `backend`, start command `npm start`. Add every variable from
   `backend/.env` in the host's environment settings, and set `CLIENT_URL` to the deployed frontend URL.
-  In MongoDB Atlas → Network Access, allow the host to connect.
+  In MongoDB Atlas → Network Access, allow the host to connect. Set `NODE_ENV=production` and
+  use Brevo (`BREVO_API_KEY`, `EMAIL_FROM`) for email.
 - **Frontend (e.g. Vercel):** root directory `frontend`, build command `npm run build`, output `build`.
   Set `REACT_APP_API_URL` to the deployed backend URL.
 
