@@ -4,10 +4,11 @@ import fs from "fs";
 
 
 
+// Credentials come from backend/.env (never hard-code them here).
 cloudinary.config({
-  cloud_name: "dys69csxg",
-  api_key: "858478617681359",
-  api_secret: "EEUPsUFBlIHnWdSiAvseP34f8y8"
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
 

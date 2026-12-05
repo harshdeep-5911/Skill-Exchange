@@ -1,131 +1,129 @@
 import express from "express";
-import jwt from "jsonwebtoken";
 import ServiceRequest from "../models/ServiceRequest.js";
-import { protect } from "../middleware/authMiddleware.js";
 import Chat from "../models/Chat.js";
 import User from "../models/User.js";
+import Agreement, { OPEN_STATUSES } from "../models/Agreement.js";
+import { protect } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
+const USER_FIELDS = "name email skills lookingFor profilePicture portfolio";
 
+// POST /api/service-requests/send  { toEmail, serviceDetails }
 router.post("/send", protect, async (req, res) => {
   try {
-    const { toEmail, serviceDetails } = req.body;
-    const fromEmail = req.user.email;
-
-    if (!toEmail || !serviceDetails) {
+    const { toEmail, toUserId, serviceDetails } = req.body;
+    if ((!toEmail && !toUserId) || !serviceDetails?.trim()) {
       return res.status(400).json({ message: "Missing required fields" });
     }
 
-    const fromUser = await User.findOne({ email: fromEmail });
-    const toUser = await User.findOne({ email: toEmail });
+    const toUser = toUserId
+      ? await User.findById(toUserId).catch(() => null)
+      : await User.findOne({ email: String(toEmail).toLowerCase() });
+    if (!toUser) return res.status(404).json({ message: "User not found" });
+    if (toUser._id.equals(req.user._id)) return res.status(400).json({ message: "You can't send a request to yourself." });
 
-    if (!fromUser || !toUser) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    const newRequest = new ServiceRequest({
-      fromUser: fromUser._id, 
-      toUser: toUser._id,     
-      serviceDetails,
+    const me = req.user._id;
+    const pendingOut = await ServiceRequest.exists({ fromUser: me, toUser: toUser._id, status: "pending" });
+    if (pendingOut) return res.status(409).json({ message: `You already sent ${toUser.name} a request.` });
+    const pendingIn = await ServiceRequest.exists({ fromUser: toUser._id, toUser: me, status: "pending" });
+    if (pendingIn) return res.status(409).json({ message: `${toUser.name} already sent you a request. Respond to it in Requests.` });
+    const openTrade = await Agreement.exists({
+      status: { $in: OPEN_STATUSES },
+      $or: [{ user1Id: me, user2Id: toUser._id }, { user1Id: toUser._id, user2Id: me }],
     });
-    await newRequest.save();
+    if (openTrade) return res.status(409).json({ message: `You already have an open trade with ${toUser.name}. Continue it in Messages.` });
 
-    req.io.emit("newServiceRequest", { toEmail });
+    const newRequest = await ServiceRequest.create({
+      fromUser: req.user._id,
+      toUser: toUser._id,
+      serviceDetails: serviceDetails.trim().slice(0, 500),
+    });
 
+    req.io.emit("newServiceRequest", { toEmail: toUser.email, fromName: req.user.name });
     res.status(201).json(newRequest);
   } catch (err) {
-    console.error("❌ Error in /send:", err.message);
-    res.status(500).json({ message: "Server error", error: err.message });
-  }
-});
-router.get("/my-requests", async (req, res) => {
-  try {
-    const token = req.headers.authorization?.split(" ")[1]; // Get token from headers
-
-    if (!token) {
-      return res.status(401).json({ message: "No token provided" });
-    }
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id);
-
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    const serviceRequests = await ServiceRequest.find({
-      $or: [{ fromUser: user._id }, { toUser: user._id }],  
-    })
-      .populate("fromUser toUser"); 
-
-    const response = serviceRequests.map(request => ({
-      ...request.toObject(), 
-      fromUser: {
-        name: request.fromUser.name,
-        skills: request.fromUser.skills,
-      },
-      toUser: {
-        name: request.toUser.name,
-        skills: request.toUser.skills,
-      },
-    }));
-
-    res.status(200).json(response);
-  } catch (err) {
-    console.error("Error in backend:", err);
-    res.status(500).json({ message: "Failed to fetch requests" });
+    console.error("Send request error:", err.message);
+    res.status(500).json({ message: "Couldn't send the request. Try again." });
   }
 });
 
-router.post("/accept", async (req, res) => {
-  const { requestId } = req.body;
+// GET /api/service-requests/my-requests -> requests I sent and received
+router.get("/my-requests", protect, async (req, res) => {
   try {
-    const serviceRequest = await ServiceRequest.findById(requestId).populate("fromUser toUser"); // Populate to get full user info
-    if (!serviceRequest) {
-      return res.status(404).json({ message: "Service request not found" });
-    }
+    const me = req.user._id;
+    const requests = await ServiceRequest.find({ $or: [{ fromUser: me }, { toUser: me }] })
+      .populate("fromUser", USER_FIELDS)
+      .populate("toUser", USER_FIELDS)
+      .sort({ createdAt: -1 });
 
-    serviceRequest.status = "accepted";
-    await serviceRequest.save();
-
-    let chat = await Chat.findOne({
-      participants: { $all: [serviceRequest.fromUser._id, serviceRequest.toUser._id] },
-    });
-
-    if (!chat) {
-      chat = new Chat({
-        participants: [serviceRequest.fromUser._id, serviceRequest.toUser._id],
+    const response = requests
+      .filter((r) => r.fromUser && r.toUser) // skip requests whose user was deleted
+      .map((r) => {
+        const incoming = r.toUser._id.equals(me);
+        return {
+          ...r.toObject(),
+          direction: incoming ? "incoming" : "outgoing",
+          otherUser: incoming ? r.fromUser : r.toUser,
+        };
       });
-      await chat.save();
-    }
 
-    return res.status(200).json({ chatId: chat._id });
-  } catch (error) {
-    console.error(error);
-    return res.status(500).json({ message: "Failed to accept request" });
+    res.json(response);
+  } catch (err) {
+    console.error("My requests error:", err.message);
+    res.status(500).json({ message: "Couldn't load requests." });
   }
 });
 
+// Only the person who received a pending request can accept or decline it.
+async function findMyIncoming(req, res) {
+  const { requestId } = req.body;
+  if (!requestId) {
+    res.status(400).json({ message: "Request ID is required" });
+    return null;
+  }
+  const request = await ServiceRequest.findById(requestId);
+  if (!request) {
+    res.status(404).json({ message: "Request not found" });
+    return null;
+  }
+  if (!request.toUser.equals(req.user._id)) {
+    res.status(403).json({ message: "Only the person who received this request can respond." });
+    return null;
+  }
+  return request;
+}
+
+// POST /api/service-requests/accept { requestId } -> opens (or reuses) a chat
+router.post("/accept", protect, async (req, res) => {
+  try {
+    const request = await findMyIncoming(req, res);
+    if (!request) return;
+
+    request.status = "accepted";
+    await request.save();
+
+    let chat = await Chat.findOne({ participants: { $all: [request.fromUser, request.toUser] } });
+    if (!chat) chat = await Chat.create({ participants: [request.fromUser, request.toUser] });
+
+    res.json({ chatId: chat._id });
+  } catch (error) {
+    console.error("Accept request error:", error.message);
+    res.status(500).json({ message: "Couldn't accept the request." });
+  }
+});
+
+// POST /api/service-requests/decline { requestId }
 router.post("/decline", protect, async (req, res) => {
   try {
-    const { requestId } = req.body;
-
-    if (!requestId) {
-      return res.status(400).json({ message: "Request ID is required" });
-    }
-
-    const request = await ServiceRequest.findById(requestId);
-    if (!request) {
-      return res.status(404).json({ message: "Request not found" });
-    }
+    const request = await findMyIncoming(req, res);
+    if (!request) return;
 
     request.status = "declined";
     await request.save();
-
-    res.status(200).json({ message: "Request declined" });
+    res.json({ message: "Request declined" });
   } catch (err) {
-    console.error("❌ Error in /decline:", err.message);
-    res.status(500).json({ message: "Server error", error: err.message });
+    console.error("Decline request error:", err.message);
+    res.status(500).json({ message: "Couldn't decline the request." });
   }
 });
 

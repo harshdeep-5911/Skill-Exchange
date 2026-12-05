@@ -1,158 +1,139 @@
-// import React from "react";
-// import { Link, useNavigate } from "react-router-dom";
-// import "./Navbar.css";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { LayoutDashboard, Search, Inbox, MessageSquare, Menu, X, ChevronDown, UserRound, LogOut, Coins, IdCard } from "lucide-react";
+import { useNotifications } from "../lib/notifications";
+import { useAuth } from "../context/AuthContext";
+import Avatar from "./Avatar";
+import { photoOf } from "../lib/user";
+import { LogoMark } from "./Logo";
 
-// const Navbar = () => {
-//   const navigate = useNavigate();
-//   const token = localStorage.getItem("token");
+const LINKS = [
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/exchange", label: "Find people", icon: Search },
+  { to: "/services", label: "Requests", icon: Inbox, count: (n) => n.pendingRequests },
+  { to: "/chat", label: "Messages", icon: MessageSquare, count: (n) => n.unreadMessages + n.tradesToAnswer },
+];
 
-//   const handleLogout = () => {
-//     localStorage.removeItem("token");
-//     localStorage.removeItem("userEmail");
-//     navigate("/login");
-//   };
-
-//   return (
-//     <nav className="navbar">
-//       <div className="logo">
-//         <img
-//           src="https://www.skilllink.net.au/wp-content/uploads/2017/02/Skill-link-2x.png"
-//           alt="Skill Exchange Logo"
-//         />
-//       </div>
-//       <ul className="nav-links">
-//         <li>
-//           <Link to="/">Home</Link>
-//         </li>
-//         {token ? (
-//           <>
-//             <li>
-//               <Link to="/profile">Profile</Link>
-//             </li>
-//             <li>
-//               <Link to="/services">Services</Link>
-//             </li>
-//             <li>
-//               <Link to="/exchange">Skill Exchange</Link>
-//             </li>
-//             <li>
-//               <Link to="/chat">Chat</Link>
-//             </li>
-//             <li>
-//               <Link to="/dashboard">Dashboard</Link>
-//             </li>
-//             <li>
-//               <button onClick={handleLogout} className="logout-btn">
-//                 Logout
-//               </button>
-//             </li>
-//           </>
-//         ) : (
-//           <>
-//             <li>
-//               <Link to="/signup">Signup</Link>
-//             </li>
-//             <li>
-//               <Link to="/login">Login</Link>
-//             </li>
-//           </>
-//         )}
-//       </ul>
-//     </nav>
-//   );
-// };
-
-// export default Navbar;
-
-import React, { useState } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
-import "./Navbar.css";
-
-const Navbar = () => {
+export default function Navbar() {
+  const { isLoggedIn, user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const token = localStorage.getItem("token");
+  const menuRef = useRef(null);
+  const counts = useNotifications(isLoggedIn);
+
+  // Close menus when the page changes.
+  useEffect(() => {
+    setMobileOpen(false);
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  // Close the account menu when clicking outside it or pressing Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onClick = (e) => menuRef.current && !menuRef.current.contains(e.target) && setMenuOpen(false);
+    const onKey = (e) => e.key === "Escape" && setMenuOpen(false);
+    document.addEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
 
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("userEmail");
-    setMenuOpen(false); // Close menu on logout
+    logout();
     navigate("/login");
   };
 
-  // Function to close the menu when a link is clicked
-  const closeMenu = () => setMenuOpen(false);
-
   return (
-    <nav className="navbar">
-      <div className="navbar-container">
-        <NavLink to="/" className="navbar-logo" onClick={closeMenu}>
-          <img
-            src="https://www.skilllink.net.au/wp-content/uploads/2017/02/Skill-link-2x.png"
-            alt="Skill-Link Logo"
-          />
-        </NavLink>
+    <header className="nav">
+      <div className="container nav-inner">
+        <Link to="/" className="brand" aria-label="SkillLink home">
+          <LogoMark /> SkillLink
+        </Link>
 
-        <div className="menu-icon" onClick={() => setMenuOpen(!menuOpen)}>
-          {menuOpen ? "✕" : "☰"}
-        </div>
+        {isLoggedIn && (
+          <ul className={`nav-links ${mobileOpen ? "open" : ""}`} id="main-nav">
+            {LINKS.map(({ to, label, icon: Icon, count }) => {
+              const n = count ? count(counts) : 0;
+              return (
+                <li key={to}>
+                  <NavLink to={to}>
+                    <Icon aria-hidden="true" /> {label}
+                    {n > 0 && (
+                      <span className="nav-badge" aria-label={`${n} new`}>
+                        {n > 99 ? "99+" : n}
+                      </span>
+                    )}
+                  </NavLink>
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
-        <ul className={menuOpen ? "nav-menu active" : "nav-menu"}>
-          <li className="nav-item">
-            <NavLink to="/" className="nav-link" onClick={closeMenu}>
-              Home
-            </NavLink>
-          </li>
-          {token && (
+        <div className="nav-right">
+          {isLoggedIn ? (
             <>
-              <li className="nav-item">
-                <NavLink to="/profile" className="nav-link" onClick={closeMenu}>
-                  Profile
-                </NavLink>
-              </li>
-              <li className="nav-item">
-                <NavLink to="/services" className="nav-link" onClick={closeMenu}>
-                  Services
-                </NavLink>
-              </li>
-              <li className="nav-item">
-                <NavLink to="/exchange" className="nav-link" onClick={closeMenu}>
-                  Skill Exchange
-                </NavLink>
-              </li>
-               <li className="nav-item">
-                <NavLink to="/chat" className="nav-link" onClick={closeMenu}>
-                  Chat
-                </NavLink>
-              </li>
-              <li className="nav-item">
-                <NavLink to="/dashboard" className="nav-link" onClick={closeMenu}>
-                  Dashboard
-                </NavLink>
-              </li>
+              <div className="menu" ref={menuRef}>
+                <button
+                  className="menu-trigger"
+                  onClick={() => setMenuOpen((o) => !o)}
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                >
+                  <Avatar name={user?.name || "?"} src={photoOf(user)} size={32} />
+                  <span className="menu-name">{user?.name?.split(" ")[0] || "Account"}</span>
+                  <ChevronDown aria-hidden="true" />
+                </button>
+                {menuOpen && (
+                  <div className="menu-list" role="menu">
+                    <div className="menu-meta">
+                      <strong>{user?.name}</strong>
+                      <span>{user?.email}</span>
+                    </div>
+                    <Link to="/profile" role="menuitem">
+                      <UserRound /> Edit profile
+                    </Link>
+                    {user?._id && (
+                      <Link to={`/people/${user._id}`} role="menuitem">
+                        <IdCard /> View my public profile
+                      </Link>
+                    )}
+                    <Link to="/credits" role="menuitem">
+                      <Coins /> Credit history
+                      <span className="menu-credits credit-token">{user?.credits ?? 0}</span>
+                    </Link>
+                    <button onClick={handleLogout} role="menuitem">
+                      <LogOut /> Log out
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                className="icon-btn nav-burger"
+                onClick={() => setMobileOpen((o) => !o)}
+                aria-expanded={mobileOpen}
+                aria-controls="main-nav"
+                aria-label="Menu"
+              >
+                {mobileOpen ? <X /> : <Menu />}
+              </button>
             </>
-          )}
-        </ul>
-
-        <div className="nav-auth">
-          {token ? (
-            <button onClick={handleLogout} className="btn btn-secondary-nav">
-              Logout
-            </button>
           ) : (
             <>
-              <NavLink to="/login" className="btn btn-secondary-nav" onClick={closeMenu}>
-                Login
-              </NavLink>
-              <NavLink to="/signup" className="btn btn-primary-nav" onClick={closeMenu}>
-                Sign Up
-              </NavLink>
+              <Link to="/login" className="btn btn-ghost">
+                Log in
+              </Link>
+              <Link to="/signup" className="btn btn-primary">
+                Sign up
+              </Link>
             </>
           )}
         </div>
       </div>
-    </nav>
+    </header>
   );
-};
-
-export default Navbar;
+}

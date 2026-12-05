@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import io from "socket.io-client";
+import { API_URL } from "../config";
 
-const socketUrl = "https://skill-exchange-06xf.onrender.com";
+const socketUrl = API_URL;
 
 export const useSocket = () => {
   const [socket, setSocket] = useState(null);

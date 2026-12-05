@@ -1,179 +1,88 @@
-// import express from 'express';
-// import Chat from '../models/Chat.js';
-// import User from '../models/User.js';
-// import { protect } from '../middleware/authMiddleware.js';
-
-// const router = express.Router();
-
-// router.post('/get-or-create', protect, async (req, res) => {
-//   const { otherUserId } = req.body;
-//   const currentUserId = req.user._id;
-
-//   let chat = await Chat.findOne({
-//     participants: { $all: [currentUserId, otherUserId] },
-//   });
-
-//   if (!chat) {
-//     chat = new Chat({
-//       participants: [currentUserId, otherUserId],
-//       messages: [],
-//     });
-//     await chat.save();
-//   }
-
-//   chat = await chat.populate('participants', 'name email profilePic');
-//   res.json(chat);
-// });
-
-// // Send a message
-// router.post('/send', protect, async (req, res) => {
-//   try {
-//     const { otherUserId, message } = req.body;
-
-//     if (!otherUserId || !message) {
-//       return res.status(400).json({ message: 'otherUserId and message are required' });
-//     }
-
-//     const sender = await User.findById(req.user._id); // sender's user object
-//     const receiver = await User.findById(otherUserId); // recipient's user object
-
-//     if (!sender || !receiver) {
-//       return res.status(404).json({ message: 'User not found' });
-//     }
-
-//     const chat = await Chat.findOne({
-//       participants: { $all: [sender._id, receiver._id] },
-//     });
-
-//     if (!chat) {
-//       return res.status(404).json({ message: 'Chat not found between users' });
-//     }
-
-//     const newMessage = {
-//       sender: sender.email,
-//       content: message,
-//     };
-
-//     chat.messages.push(newMessage);
-//     await chat.save();
-
-//     res.status(200).json({ success: true, chat });
-//   } catch (err) {
-//     console.error('Chat send error:', err);
-//     res.status(500).json({ message: 'Internal Server Error', error: err.message });
-//   }
-// });
-
-
-// router.get('/my-chats', protect, async (req, res) => {
-//   const currentUserId = req.user._id;
-
-//   const chats = await Chat.find({
-//     participants: currentUserId,
-//   })
-//     .populate('participants', 'name email profilePic')
-//     .sort({ updatedAt: -1 });
-
-//   res.json(chats);
-// });
-
-// router.get('/chat/:chatId', protect, async (req, res) => {
-//   const { chatId } = req.params;
-
-//   const chat = await Chat.findById(chatId).populate('participants', 'name email profilePic');
-//   if (!chat) return res.status(404).json({ message: 'Chat not found' });
-
-//   res.json(chat.messages);
-// });
-
-// export default router;
-import express from 'express';
-import Chat from '../models/Chat.js';
-import User from '../models/User.js';
-import { protect } from '../middleware/authMiddleware.js';
+import express from "express";
+import Chat, { unreadFor } from "../models/Chat.js";
+import { protect } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
+const PERSON = "name email profilePicture portfolio skills ratingAvg ratingCount";
 
-// Get or create a chat
-router.post('/get-or-create', protect, async (req, res) => {
-  const { otherUserId } = req.body;
-  const currentUserId = req.user._id;
-
-  let chat = await Chat.findOne({
-    participants: { $all: [currentUserId, otherUserId] },
-  });
-
-  if (!chat) {
-    chat = new Chat({
-      participants: [currentUserId, otherUserId],
-      messages: [],
-    });
-    await chat.save();
-  }
-
-  chat = await chat.populate('participants', 'name email profilePic');
-  res.json(chat);
-});
-
-// Send a message
-router.post('/send', protect, async (req, res) => {
+// POST /api/chat/get-or-create { otherUserId }
+router.post("/get-or-create", protect, async (req, res) => {
   try {
-    const { otherUserId, message } = req.body;
-    const currentUserId = req.user._id;
+    const { otherUserId } = req.body;
+    if (!otherUserId) return res.status(400).json({ message: "otherUserId is required" });
 
-    if (!otherUserId || !message) {
-      return res.status(400).json({ message: 'otherUserId and message are required' });
-    }
+    let chat = await Chat.findOne({ participants: { $all: [req.user._id, otherUserId] } });
+    if (!chat) chat = await Chat.create({ participants: [req.user._id, otherUserId], messages: [] });
 
-    const chat = await Chat.findOne({
-      participants: { $all: [currentUserId, otherUserId] },
-    });
-
-    if (!chat) {
-      return res.status(404).json({ message: 'Chat not found between users' });
-    }
-
-    const newMessage = {
-      sender: currentUserId,
-      content: message,
-    };
-
-    chat.messages.push(newMessage);
-    await chat.save();
-
-    await chat.populate('messages.sender', 'name email profilePic');
-
-    res.status(200).json({ success: true, newMessage });
+    res.json(await chat.populate("participants", PERSON));
   } catch (err) {
-    console.error('Chat send error:', err);
-    res.status(500).json({ message: 'Internal Server Error', error: err.message });
+    res.status(500).json({ message: "Couldn't open the chat." });
   }
 });
 
-// Get all chats for current user
-router.get('/my-chats', protect, async (req, res) => {
-  const currentUserId = req.user._id;
+// POST /api/chat/send { otherUserId, message }
+router.post("/send", protect, async (req, res) => {
+  try {
+    const { otherUserId } = req.body;
+    const message = String(req.body.message || "").trim();
+    if (!otherUserId || !message) {
+      return res.status(400).json({ message: "otherUserId and message are required" });
+    }
 
-  const chats = await Chat.find({
-    participants: currentUserId,
-  })
-    .populate('participants', 'name email profilePic')
-    .sort({ updatedAt: -1 });
+    const chat = await Chat.findOne({ participants: { $all: [req.user._id, otherUserId] } });
+    if (!chat) return res.status(404).json({ message: "Chat not found between users" });
 
-  res.json(chats);
+    chat.messages.push({ sender: req.user._id, content: message.slice(0, 2000) });
+    chat.lastRead.set(String(req.user._id), new Date());
+    await chat.save();
+    req.io?.emit("newMessage", { chatId: String(chat._id), toUserId: String(otherUserId) });
+    await chat.populate("messages.sender", PERSON);
+
+    res.json({ success: true, newMessage: chat.messages[chat.messages.length - 1] });
+  } catch (err) {
+    console.error("Chat send error:", err.message);
+    res.status(500).json({ message: "Couldn't send the message." });
+  }
 });
 
-// Get messages of a chat
-router.get('/chat/:chatId', protect, async (req, res) => {
-  const { chatId } = req.params;
+// GET /api/chat/my-chats -> my conversations, newest first, with the last message
+router.get("/my-chats", protect, async (req, res) => {
+  try {
+    const chats = await Chat.find({ participants: req.user._id })
+      .populate("participants", PERSON)
+      .sort({ updatedAt: -1 })
+      .lean();
 
-  const chat = await Chat.findById(chatId)
-    .populate('messages.sender', 'name email profilePic')
-    .populate('participants', 'name email profilePic');
+    res.json(
+      chats.map(({ messages = [], lastRead, ...chat }) => ({
+        ...chat,
+        unread: unreadFor({ messages, lastRead }, req.user._id),
+        lastMessage: messages.length ? messages[messages.length - 1] : null,
+      }))
+    );
+  } catch (err) {
+    res.status(500).json({ message: "Couldn't load chats." });
+  }
+});
 
-  if (!chat) return res.status(404).json({ message: 'Chat not found' });
+// GET /api/chat/chat/:chatId -> messages (only for people in the chat)
+router.get("/chat/:chatId", protect, async (req, res) => {
+  try {
+    const chat = await Chat.findById(req.params.chatId).populate("messages.sender", PERSON);
+    if (!chat) return res.status(404).json({ message: "Chat not found" });
+    if (!chat.participants.some((p) => p.equals(req.user._id)))
+      return res.status(403).json({ message: "You're not part of this chat." });
 
-  res.json(chat.messages);
+    // Opening a chat marks it as read. updateOne keeps the chat's "updatedAt" (sort order) unchanged.
+    await Chat.updateOne(
+      { _id: chat._id },
+      { $set: { [`lastRead.${req.user._id}`]: new Date() } },
+      { timestamps: false }
+    );
+    res.json(chat.messages);
+  } catch (err) {
+    res.status(500).json({ message: "Couldn't load messages." });
+  }
 });
 
 export default router;

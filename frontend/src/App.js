@@ -1,63 +1,71 @@
-import React, { useEffect, useState } from "react";
-import { BrowserRouter as Router, Route, Routes } from "react-router-dom";
+import React, { useEffect } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import Navbar from "./components/Navbar";
+import PrivateRoute from "./components/PrivateRoute";
+import { useAuth } from "./context/AuthContext";
+import { useToast } from "./components/Toast";
+import { socket } from "./lib/socket";
 import Home from "./pages/Home";
+import Signup from "./pages/Signup";
+import Login from "./pages/Login";
+import VerifyEmail from "./pages/VerifyEmail";
+import Dashboard from "./pages/Dashboard";
 import Profile from "./pages/Profile";
 import Services from "./pages/Services";
 import SkillExchange from "./pages/SkillExchange";
 import Chat from "./pages/Chat";
-import Dashboard from "./pages/Dashboard";
-import Signup from "./pages/Signup";
-import Login from "./pages/Login";
-import { useSocket } from "./hooks/useSocket"; 
+import Credits from "./pages/Credits";
+import ForgotPassword from "./pages/ForgotPassword";
+import PublicProfile from "./pages/PublicProfile";
+
+// Pages for logged-out visitors only (login, signup...). Logged-in users go to the dashboard.
+function GuestOnly({ children }) {
+  const { isLoggedIn } = useAuth();
+  const location = useLocation();
+  return isLoggedIn ? <Navigate to={location.state?.from || "/dashboard"} replace /> : children;
+}
 
 const App = () => {
-  const socket = useSocket();
-  const [isSocketReady, setIsSocketReady] = useState(false);
+  const { user } = useAuth();
+  const toast = useToast();
 
+  // Real-time notice when someone sends you a request.
   useEffect(() => {
-    if (socket) {
-      setIsSocketReady(true);
-
-      socket.on("openChat", ({ user1, user2 }) => {
-        const myEmail = localStorage.getItem("userEmail");
-        if (myEmail === user1 || myEmail === user2) {
-          window.location.href = "/chat";
-        }
-      });
-
-      socket.on("newServiceRequestNotification", ({ toEmail }) => {
-        const myEmail = localStorage.getItem("userEmail");
-        if (myEmail === toEmail) {
-          alert("You have a new service request!");
-        }
-      });
-
-      return () => {
-        socket.off("openChat");
-        socket.off("newServiceRequestNotification");
-      };
-    }
-  }, [socket]);
-
-  if (!isSocketReady) {
-    return <div>Loading...</div>; 
-  }
+    const onRequest = ({ toEmail, fromName }) => {
+      if (user && toEmail?.toLowerCase() === user.email?.toLowerCase()) {
+        toast.info(`${fromName || "Someone"} sent you a skill exchange request.`);
+      }
+    };
+    socket.on("newServiceRequest", onRequest);
+    return () => socket.off("newServiceRequest", onRequest);
+  }, [user, toast]);
 
   return (
-    <Router>
+    <>
+      <a href="#main" className="sr-only">
+        Skip to content
+      </a>
       <Navbar />
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/signup" element={<Signup />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/profile" element={<Profile />} />
-        <Route path="/services" element={<Services />} />
-        <Route path="/exchange" element={<SkillExchange />} />
-        <Route path="/chat" element={<Chat />} />
-        <Route path="/dashboard" element={<Dashboard />} />
-      </Routes>
-    </Router>
+      <main id="main">
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/signup" element={<GuestOnly><Signup /></GuestOnly>} />
+          <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
+          <Route path="/verify-email" element={<VerifyEmail />} />
+          <Route path="/forgot-password" element={<GuestOnly><ForgotPassword /></GuestOnly>} />
+          <Route element={<PrivateRoute />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/profile" element={<Profile />} />
+            <Route path="/services" element={<Services />} />
+            <Route path="/exchange" element={<SkillExchange />} />
+            <Route path="/chat" element={<Chat />} />
+            <Route path="/credits" element={<Credits />} />
+            <Route path="/people/:id" element={<PublicProfile />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </>
   );
 };
 

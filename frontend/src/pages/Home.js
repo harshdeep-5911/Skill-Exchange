@@ -1,176 +1,128 @@
-// import React from "react";
-// import "./Home.css";
-// import bgImage from "./WhatsApp_Image_2025-05-22_at_12.21.38_AM.jpeg";
-
-// const features = [
-//   {
-//     title: "Skill Exchange Matching",
-//     description: "Connect with freelancers who need your skills and offer what you seek."
-//   },
-//   {
-//     title: "Real-Time Chat",
-//     description: "Instantly chat with matched users for collaboration and negotiation."
-//   },
-//   {
-//     title: "Verified Profiles",
-//     description: "Trustworthy profiles with verified skills and reviews."
-//   },
-//   {
-//     title: "Skill Credit System",
-//     description: "Earn and use skill credits instead of money."
-//   },
-// ];
-
-// const Home = () => {
-//   return (
-//     <div className="home">
-//       <div
-//         className="hero"
-//         style={{ backgroundImage: `url(${bgImage})` }}
-//       >
-//         <div className="overlay">
-//           <div className="hero-content">
-//             <h1>SKILL-LINK</h1>
-//             <p>The Freelancer Skill Exchange Platform</p>
-//             <div className="hero-buttons">
-//               <button className="primary-btn">Get Started</button>
-//               <button className="secondary-btn">Learn More</button>
-//             </div>
-//           </div>
-//         </div>
-//       </div>
-
-//       <div className="features-section">
-//         <h2>Why Choose Skill-Link?</h2>
-//         <div className="features-grid">
-//           {features.map((feature, idx) => (
-//             <div className="feature-card" key={idx}>
-//               <h3>{feature.title}</h3>
-//               <p>{feature.description}</p>
-//             </div>
-//           ))}
-//         </div>
-//       </div>
-
-//       <footer className="footer">
-//         <div className="footer-content">
-//           <div className="footer-section about">
-//             <h3>About Skill-Link</h3>
-//             <p>Skill-Link is a platform that connects freelancers for skill exchange, collaboration, and growth.</p>
-//           </div>
-//           <div className="footer-section links">
-//             <h3>Quick Links</h3>
-//             <ul>
-//               <li><a href="/">Home</a></li>
-//               <li><a href="/dashboard">Dashboard</a></li>
-//               <li><a href="/profile">Profile</a></li>
-//               <li><a href="/login">Login</a></li>
-//             </ul>
-//           </div>
-//           <div className="footer-section contact">
-//             <h3>Contact Us</h3>
-//             <p>Email: support@skill-link.com</p>
-//             <p>Phone: +1 (555) 123-4567</p>
-//             <p>Address: 123 Freelancer St, Tech City</p>
-//           </div>
-//         </div>
-//         <div className="footer-bottom">
-//           &copy; {new Date().getFullYear()} Skill-Link. All rights reserved.
-//         </div>
-//       </footer>
-//     </div>
-//   );
-// };
-
-// export default Home;
 import React from "react";
-import "./Home.css";
-// It's recommended to place images in the public folder or a dedicated assets folder
-import bgImage from "./WhatsApp_Image_2025-05-22_at_12.21.38_AM.jpeg"; 
+import { Link } from "react-router-dom";
+import { ArrowLeftRight } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+import { LogoMark } from "../components/Logo";
+import Avatar from "../components/Avatar";
 
-// Added icons for better visual representation
-const features = [
-  {
-    icon: "🤝",
-    title: "Skill Exchange Matching",
-    description: "Connect with freelancers who need your skills and offer what you seek."
-  },
-  {
-    icon: "💬",
-    title: "Real-Time Chat",
-    description: "Instantly chat with matched users for collaboration and negotiation."
-  },
-  {
-    icon: "✅",
-    title: "Verified Profiles",
-    description: "Trustworthy profiles with verified skills and reviews."
-  },
-  {
-    icon: "💸",
-    title: "Skill Credit System",
-    description: "Earn and use skill credits instead of money."
-  },
+const STEPS = [
+  { title: "List what you offer", text: "Add the skills you can do well and the ones you'd like help with." },
+  { title: "Find a fair swap", text: "We highlight people who need your skills and have the ones you want." },
+  { title: "Agree in chat", text: "Talk through the details. Both sides confirm before any work starts." },
+  { title: "Earn credits", text: "Agree on a price of 25, 50 or 100 credits. When the work is done, they go to the person who did it." },
 ];
 
-const Home = () => {
+const SAMPLE_SKILLS = ["Logo design", "React", "Video editing", "Copywriting", "Data analysis", "UI/UX", "SEO", "Photography", "Python", "Translation", "Voice over", "Excel"];
+
+// The hero illustration: one real-looking trade between two people.
+function TradeTicket() {
   return (
-    <div className="home-container">
-      <header
-        className="hero-section"
-        style={{ backgroundImage: `url(${bgImage})` }}
-      >
-        <div className="hero-overlay">
-          <div className="hero-content">
-            <h1 className="hero-title">SKILL-LINK</h1>
-            <p className="hero-subtitle">The Freelancer Skill Exchange Platform</p>
-            <div className="hero-buttons">
-              <button className="btn btn-primary">Get Started</button>
-              <button className="btn btn-secondary">Learn More</button>
-            </div>
+    <div className="ticket" aria-label="Example trade: Aisha designs a logo for Rohan for 50 credits">
+      <div className="ticket-head">
+        <span className="badge badge-success">Both agreed</span>
+        <span className="muted small">Trade #2481</span>
+      </div>
+      <div className="ticket-side">
+        <Avatar name="Aisha Khan" size={44} />
+        <div>
+          <strong>Aisha Khan</strong>
+          <span className="muted small">Brand designer</span>
+        </div>
+        <span className="chip chip-offer">Logo design</span>
+      </div>
+      <div className="ticket-swap" aria-hidden="true">
+        <span />
+        <ArrowLeftRight />
+        <span />
+      </div>
+      <div className="ticket-side">
+        <Avatar name="Rohan Mehta" size={44} />
+        <div>
+          <strong>Rohan Mehta</strong>
+          <span className="muted small">Frontend developer</span>
+        </div>
+        <span className="chip chip-want">Needs a logo</span>
+      </div>
+      <div className="ticket-foot">
+        <span className="muted small">Rohan pays when the logo is delivered</span>
+        <span className="credit-token">50 credits</span>
+      </div>
+    </div>
+  );
+}
+
+export default function Home() {
+  const { isLoggedIn } = useAuth();
+  return (
+    <div className="home">
+      <section className="hero container">
+        <div className="hero-copy">
+          <h1>Trade skills, not invoices.</h1>
+          <p className="hero-lede">
+            SkillLink connects freelancers who can help each other. Design a logo for a developer, get your website
+            built in return, and keep score with skill credits instead of cash.
+          </p>
+          <div className="row">
+            {isLoggedIn ? (
+              <Link to="/exchange" className="btn btn-primary btn-lg">Find people to trade with</Link>
+            ) : (
+              <>
+                <Link to="/signup" className="btn btn-primary btn-lg">Create a free account</Link>
+                <Link to="/login" className="btn btn-secondary btn-lg">Log in</Link>
+              </>
+            )}
           </div>
         </div>
-      </header>
+        <TradeTicket />
+      </section>
 
-      <main className="features-section">
-        <h2 className="section-title">Why Choose Skill-Link?</h2>
-        <div className="features-grid">
-          {features.map((feature, idx) => (
-            <div className="feature-card" key={idx}>
-              <div className="feature-icon">{feature.icon}</div>
-              <h3 className="feature-title">{feature.title}</h3>
-              <p className="feature-description">{feature.description}</p>
-            </div>
+      <section className="container home-section" aria-labelledby="how-title">
+        <h2 id="how-title">How a trade works</h2>
+        <ol className="steps">
+          {STEPS.map((s, i) => (
+            <li key={s.title}>
+              <span className="step-num" aria-hidden="true">{i + 1}</span>
+              <h3>{s.title}</h3>
+              <p className="muted">{s.text}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="container home-section skills-band" aria-labelledby="skills-title">
+        <div>
+          <h2 id="skills-title">What people trade here</h2>
+          <p className="muted">If you can do it well, someone needs it. Add any skill to your profile.</p>
+        </div>
+        <div className="chips">
+          {SAMPLE_SKILLS.map((s) => (
+            <span key={s} className="chip">{s}</span>
           ))}
         </div>
-      </main>
+      </section>
 
       <footer className="footer">
-        <div className="footer-content">
-          <div className="footer-section">
-            <h3 className="footer-heading">About Skill-Link</h3>
-            <p>A platform connecting freelancers for skill exchange, collaboration, and growth.</p>
-          </div>
-          <div className="footer-section">
-            <h3 className="footer-heading">Quick Links</h3>
-            <ul>
-              <li><a href="/">Home</a></li>
-              <li><a href="/dashboard">Dashboard</a></li>
-              <li><a href="/profile">Profile</a></li>
-              <li><a href="/login">Login</a></li>
-            </ul>
-          </div>
-          <div className="footer-section">
-            <h3 className="footer-heading">Contact Us</h3>
-            <p>Email: support@skill-link.com</p>
-            <p>Phone: +1 (555) 123-4567</p>
-          </div>
-        </div>
-        <div className="footer-bottom">
-          &copy; {new Date().getFullYear()} Skill-Link. All rights reserved.
+        <div className="container footer-inner">
+          <span className="brand">
+            <LogoMark size={24} /> SkillLink
+          </span>
+          <nav className="footer-links" aria-label="Footer">
+            {isLoggedIn ? (
+              <>
+                <Link to="/dashboard">Dashboard</Link>
+                <Link to="/exchange">Find people</Link>
+                <Link to="/profile">Profile</Link>
+              </>
+            ) : (
+              <>
+                <Link to="/signup">Sign up</Link>
+                <Link to="/login">Log in</Link>
+              </>
+            )}
+          </nav>
+          <span className="muted small">© {new Date().getFullYear()} SkillLink</span>
         </div>
       </footer>
     </div>
   );
-};
-
-export default Home;
+}

@@ -1,0 +1,8 @@
+# Secrets: never commit real env files (the .env.example templates are fine)
+.env
+.env.*
+!.env.example
+
+node_modules/
+build/
+.DS_Store

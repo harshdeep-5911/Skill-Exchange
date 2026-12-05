@@ -1,266 +1,225 @@
-import React, { useEffect, useState } from "react";
-import axios from "axios";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ArrowLeft, Send, MessageSquare, Search } from "lucide-react";
+import TradePanel from "../components/TradePanel";
+import { socket } from "../lib/socket";
+import { refreshNotifications } from "../lib/notifications";
+import { api, errorMessage } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
+import { useToast } from "../components/Toast";
+import Avatar from "../components/Avatar";
+import { photoOf } from "../lib/user";
 
-const Chat = () => {
-  const [chats, setChats] = useState([]);
-  const [selectedChat, setSelectedChat] = useState(null);
+const POLL_MS = 4000;
+
+const timeLabel = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const today = new Date().toDateString() === d.toDateString();
+  return today
+    ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+};
+
+export default function Chat() {
+  const { user, refreshUser } = useAuth();
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const selectedId = params.get("chatId");
+
+  const [chats, setChats] = useState(null);
   const [messages, setMessages] = useState([]);
-  const [newMessage, setNewMessage] = useState("");
-  const [currentUser, setCurrentUser] = useState(null);
-  const [agreement, setAgreement] = useState(null);
+  const [trade, setTrade] = useState({ current: null, myReview: null, history: [] });
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [filter, setFilter] = useState("");
+  const threadRef = useRef(null);
 
-  const token = localStorage.getItem("token");
-  const fallbackImageUrl = "https://www.example.com/default-profile-pic.jpg";
+  const me = user?._id;
+  const selected = chats?.find((c) => c._id === selectedId) || null;
+  const otherOf = useCallback((chat) => chat?.participants?.find((p) => p._id !== me) || {}, [me]);
+  const other = otherOf(selected);
+
+  const loadChats = useCallback(() => {
+    api.get("/chat/my-chats").then(({ data }) => setChats(data)).catch((err) => {
+      toast.error(errorMessage(err, "Couldn't load conversations."));
+      setChats((c) => c || []);
+    });
+  }, [toast]);
 
   useEffect(() => {
-    const fetchUser = async () => {
-      try {
-        const { data } = await axios.get("https://skill-exchange-06xf.onrender.com/api/users/me", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        setCurrentUser(data);
-      } catch (err) {
-        console.error("Error fetching current user:", err);
-      }
-    };
+    loadChats();
+  }, [loadChats]);
 
-    const fetchChats = async () => {
-      try {
-        const { data } = await axios.get("https://skill-exchange-06xf.onrender.com/api/chat/my-chats", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        setChats(data);
-      } catch (err) {
-        console.error("Error fetching chats:", err);
-      }
-    };
-
-    if (token) {
-      fetchUser();
-      fetchChats();
-    }
-  }, [token]);
-
-  const getOtherUser = (chat) => {
-    return chat?.participants?.find((user) => user._id !== currentUser?._id);
-  };
-
-  const selectChat = async (chat) => {
-    setSelectedChat(chat);
+  const loadThread = useCallback(async () => {
+    if (!selectedId) return;
     try {
-      const { data: msgs } = await axios.get(`https://skill-exchange-06xf.onrender.com/api/chat/chat/${chat._id}`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const { data } = await api.get(`/chat/chat/${selectedId}`);
+      setMessages((prev) => {
+        if (prev.length !== data.length) refreshNotifications(); // opening the chat marked new messages read
+        return prev.length === data.length ? prev : data;
       });
-      setMessages(msgs);
-
-      const { data: agr } = await axios.get(
-        `https://skill-exchange-06xf.onrender.com/api/agreement/check/${chat._id}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-      setAgreement(agr);
-    } catch (err) {
-      console.error("Error fetching chat or agreement:", err);
-      setAgreement(null);
+      setChats((list) => list?.map((c) => (c._id === selectedId ? { ...c, unread: 0 } : c)));
+    } catch {
+      /* keep showing what we have */
     }
-  };
-
-  const sendMessage = async () => {
-    if (!newMessage.trim() || !selectedChat || !currentUser) return;
-    const otherUser = getOtherUser(selectedChat);
-    if (!otherUser) return;
-
     try {
-      const { data } = await axios.post(
-        "https://skill-exchange-06xf.onrender.com/api/chat/send",
-        {
-          otherUserId: otherUser._id,
-          message: newMessage,
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-      setMessages((prev) => [...prev, data.newMessage]);
-      setNewMessage("");
-    } catch (err) {
-      console.error("Error sending message:", err);
+      const { data } = await api.get(`/agreement/chat/${selectedId}`);
+      setTrade((prev) => {
+        // When the trade changes (accepted, paid...), refresh my credit balance too.
+        if (prev.current?.status !== data.current?.status) refreshUser();
+        return data;
+      });
+    } catch {
+      /* keep showing what we have */
     }
-  };
+  }, [selectedId, refreshUser]);
 
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter") sendMessage();
-  };
+  // Load the open conversation, then check for new messages every few seconds.
+  useEffect(() => {
+    setMessages([]);
+    setTrade({ current: null, myReview: null, history: [] });
+    loadThread();
+    const t = setInterval(loadThread, POLL_MS);
+    return () => clearInterval(t);
+  }, [loadThread]);
 
-  const handleAgreement = async () => {
+  // New messages arrive instantly: reload the open chat, or bump the unread count in the list.
+  useEffect(() => {
+    const onMessage = ({ chatId, toUserId }) => {
+      if (toUserId !== me) return;
+      if (chatId === selectedId) loadThread();
+      else loadChats();
+    };
+    socket.on("newMessage", onMessage);
+    socket.on("tradeUpdated", loadThread);
+    return () => {
+      socket.off("newMessage", onMessage);
+      socket.off("tradeUpdated", loadThread);
+    };
+  }, [me, selectedId, loadThread, loadChats]);
+
+  useEffect(() => {
+    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight });
+  }, [messages]);
+
+  const send = async (e) => {
+    e.preventDefault();
+    const content = text.trim();
+    if (!content || !other._id) return;
+    setSending(true);
     try {
-      const { data } = await axios.post(
-        "https://skill-exchange-06xf.onrender.com/api/agreement",
-        {
-          chatId: selectedChat._id,
-          userId: currentUser._id,
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-      setAgreement(data);
+      const { data } = await api.post("/chat/send", { otherUserId: other._id, message: content });
+      setMessages((m) => [...m, data.newMessage]);
+      setText("");
+      setChats((list) => list.map((c) => (c._id === selectedId ? { ...c, lastMessage: data.newMessage } : c)));
     } catch (err) {
-      console.error("Agreement error:", err);
+      toast.error(errorMessage(err, "Message not sent."));
+    } finally {
+      setSending(false);
     }
   };
 
-  const giveCredit = async () => {
-    try {
-      const otherUser = getOtherUser(selectedChat);
-      await axios.post(
-        "https://skill-exchange-06xf.onrender.com/api/credits/give",
-        {
-          toUserId: otherUser._id,
-          amount: 50,
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-      alert("50 Skill Credits Given Successfully!");
-    } catch (err) {
-      console.error("Error giving credit:", err);
-    }
-  };
-
-  const bothAgreed = agreement?.user1Agreed && agreement?.user2Agreed;
+  const visibleChats = (chats || []).filter((c) => !filter || otherOf(c).name?.toLowerCase().includes(filter.toLowerCase()));
 
   return (
-    <div className="chat-container" style={{ display: "flex", height: "80vh" }}>
-      {/* Chat List */}
-      <div style={{ width: "30%", borderRight: "1px solid #ccc", overflowY: "auto" }}>
-        <h3 style={{ padding: "10px" }}>Chats</h3>
-        {chats.map((chat) => {
-          const otherUser = getOtherUser(chat);
-          return (
-            <div
-              key={chat._id}
-              onClick={() => selectChat(chat)}
-              style={{
-                padding: "10px",
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                backgroundColor: selectedChat?._id === chat._id ? "#eee" : "#fff",
-              }}
-            >
-              <img
-                src={otherUser?.profilePicture || fallbackImageUrl}
-                alt="profile"
-                style={{ width: "40px", height: "40px", borderRadius: "50%", marginRight: "10px" }}
-              />
-              <span>{otherUser?.name || otherUser?.email || "User"}</span>
+    <div className="page container chat-page">
+      <div className={`chat ${selectedId ? "has-selection" : ""}`}>
+        <aside className="chat-list" aria-label="Conversations">
+          <div className="chat-list-head">
+            <h1 className="panel-title">Messages</h1>
+            <div className="input-wrap">
+              <Search className="input-icon" aria-hidden="true" />
+              <input className="input has-icon input-sm" placeholder="Search" value={filter}
+                onChange={(e) => setFilter(e.target.value)} aria-label="Search conversations" />
             </div>
-          );
-        })}
-      </div>
+          </div>
+          {chats === null ? (
+            <div className="loading-block"><span className="spinner" /></div>
+          ) : chats.length === 0 ? (
+            <div className="chat-list-empty">
+              <p className="muted small">No conversations yet. They start when someone accepts a request.</p>
+              <Link to="/exchange" className="btn btn-secondary btn-sm">Find people</Link>
+            </div>
+          ) : (
+            <ul>
+              {visibleChats.map((c) => {
+                const o = otherOf(c);
+                return (
+                  <li key={c._id}>
+                    <button className={`chat-item ${c._id === selectedId ? "active" : ""}`} onClick={() => setParams({ chatId: c._id })}>
+                      <Avatar name={o.name} src={photoOf(o)} size={42} />
+                      {c.unread > 0 && c._id !== selectedId && <span className="unread-dot" aria-label={`${c.unread} unread`}>{c.unread}</span>}
+                      <span className="chat-item-main">
+                        <span className="chat-item-top">
+                          <strong>{o.name || "User"}</strong>
+                          <span className="muted small">{timeLabel(c.lastMessage?.timestamp || c.updatedAt)}</span>
+                        </span>
+                        <span className={`small clamp-1 ${c.unread > 0 && c._id !== selectedId ? "unread" : "muted"}`}>
+                          {c.lastMessage ? `${c.lastMessage.sender === me ? "You: " : ""}${c.lastMessage.content}` : "Say hello"}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </aside>
 
-      {/* Chat View */}
-      <div style={{ width: "70%", padding: "20px", display: "flex", flexDirection: "column" }}>
-        {selectedChat ? (
-          <>
-            {(() => {
-              const selectedOtherUser = getOtherUser(selectedChat);
-              return (
-                <div style={{ display: "flex", alignItems: "center", marginBottom: "10px" }}>
-                  <img
-                    src={selectedOtherUser?.profilePicture || fallbackImageUrl}
-                    alt="profile"
-                    style={{ width: "35px", height: "35px", borderRadius: "50%", marginRight: "10px" }}
-                  />
-                  <h3 style={{ margin: 0 }}>{selectedOtherUser?.name || "User"}</h3>
+        <section className="chat-thread" aria-label="Conversation">
+          {!selected ? (
+            <div className="chat-placeholder">
+              <MessageSquare aria-hidden="true" />
+              <p>Choose a conversation to read and reply.</p>
+            </div>
+          ) : (
+            <>
+              <header className="thread-head">
+                <button className="icon-btn thread-back" onClick={() => setParams({})} aria-label="Back to conversations">
+                  <ArrowLeft />
+                </button>
+                <Avatar name={other.name} src={photoOf(other)} size={40} />
+                <div className="thread-who">
+                  <Link to={`/people/${other._id}`} className="thread-name">{other.name}</Link>
+                  <span className="muted small clamp-1">{other.skills?.join(", ") || other.email}</span>
                 </div>
-              );
-            })()}
+              </header>
 
-            {agreement && (
-              <div style={{ marginBottom: "10px", background: "#f0f0f0", padding: "10px", borderRadius: "8px" }}>
-                <p>
-                  <strong>Agreement:</strong>{" "}
-                  {bothAgreed ? (
-                    <span style={{ color: "green" }}>Both Agreed ✅</span>
-                  ) : (
-                    <span style={{ color: "orange" }}>Pending Agreement ⏳</span>
-                  )}
-                </p>
+              {user && (
+                <TradePanel chatId={selectedId} me={user} other={other} trade={trade.current} myReview={trade.myReview}
+                  completedCount={trade.history.length} onChange={loadThread} />
+              )}
+
+              <div className="thread" ref={threadRef}>
+                {messages.length === 0 ? (
+                  <p className="thread-empty muted small">No messages yet. Introduce yourself and suggest what you'd trade.</p>
+                ) : (
+                  messages.map((m, i) => {
+                    const mine = (m.sender?._id || m.sender) === me;
+                    return (
+                      <div key={m._id || i} className={`bubble-row ${mine ? "mine" : ""}`}>
+                        <div className="bubble">
+                          <p>{m.content}</p>
+                          <span className="bubble-time">{timeLabel(m.timestamp)}</span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
-            )}
 
-            <div
-              style={{
-                flex: 1,
-                border: "1px solid #ccc",
-                borderRadius: "5px",
-                padding: "10px",
-                overflowY: "auto",
-              }}
-            >
-              {messages.length === 0 ? (
-                <p style={{ color: "#999" }}>No messages yet. Say hi!</p>
-              ) : (
-                messages.map((msg, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      textAlign: msg.sender._id === currentUser._id ? "right" : "left",
-                      marginBottom: "10px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "inline-block",
-                        padding: "8px 12px",
-                        borderRadius: "15px",
-                        backgroundColor: msg.sender._id === currentUser._id ? "#dcf8c6" : "#f1f0f0",
-                      }}
-                    >
-                      <strong>{msg.sender.name}</strong>
-                      <div>{msg.content}</div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div style={{ display: "flex", marginTop: "10px" }}>
-              <input
-                type="text"
-                value={newMessage}
-                onChange={(e) => setNewMessage(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Type a message..."
-                style={{ flex: 1, padding: "10px" }}
-              />
-              <button onClick={sendMessage} style={{ padding: "10px 15px" }}>
-                Send
-              </button>
-            </div>
-
-            <div style={{ marginTop: "10px" }}>
-              {bothAgreed ? (
-                <button onClick={giveCredit} style={{ backgroundColor: "green", color: "white", padding: "10px" }}>
-                  Give Credit
+              <form className="composer" onSubmit={send}>
+                <input className="input" value={text} onChange={(e) => setText(e.target.value)}
+                  placeholder={`Message ${other.name?.split(" ")[0] || ""}`} aria-label="Message" maxLength={2000} />
+                <button className="btn btn-primary" type="submit" disabled={sending || !text.trim()} aria-label="Send">
+                  <Send />
                 </button>
-              ) : (
-                <button onClick={handleAgreement} style={{ backgroundColor: "#007bff", color: "white", padding: "10px" }}>
-                  Agree to Work
-                </button>
-              )}
-            </div>
-          </>
-        ) : (
-          <h4 style={{ color: "#777" }}>Select a chat to start messaging</h4>
-        )}
+              </form>
+            </>
+          )}
+        </section>
       </div>
     </div>
   );
-};
-
-export default Chat;
+}

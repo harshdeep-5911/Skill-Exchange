@@ -1,38 +1,49 @@
-import express from 'express';
-import jwt from 'jsonwebtoken';
-import User from '../models/User.js';
+import express from "express";
+import Agreement from "../models/Agreement.js";
+import { protect } from "../middleware/authMiddleware.js";
+import CreditTransaction from "../models/CreditTransaction.js";
 
 const router = express.Router();
 
-router.get('/my', async (req, res) => {
+// GET /api/credits/my -> spendable balance and credits held in active trades
+router.get("/my", protect, async (req, res) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) return res.status(401).json({ message: 'No token provided' });
-
-    const token = authHeader.split(" ")[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id);
-    if (!user) return res.status(404).json({ message: 'User not found' });
-
-    res.json({ totalCredits: user.credits || 0 });
+    const held = await Agreement.aggregate([
+      { $match: { payerId: req.user._id, status: "active", escrowed: true } },
+      { $group: { _id: null, total: { $sum: "$credits" } } },
+    ]);
+    res.json({ totalCredits: req.user.credits || 0, heldCredits: held[0]?.total || 0 });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ message: "Couldn't load credits." });
   }
 });
 
-router.post('/give', async (req, res) => {
-  const { toUserId, amount } = req.body;
+// GET /api/credits/history -> my credit changes, newest first, with totals
+router.get("/history", protect, async (req, res) => {
   try {
-    const user = await User.findById(toUserId);
-    if (!user) return res.status(404).json({ message: 'User not found' });
-
-    user.credits = (user.credits || 0) + amount;
-    await user.save();
-
-    res.json({ message: 'Credits added', credits: user.credits });
+    const items = await CreditTransaction.find({ user: req.user._id })
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .populate("otherUser", "name profilePicture portfolio")
+      .populate("agreementId", "status description credits")
+      .lean();
+    const sum = (type) => items.filter((i) => i.type === type).reduce((s, i) => s + i.amount, 0);
+    res.json({
+      balance: req.user.credits || 0,
+      earned: sum("earned"),
+      // held credits that were later refunded don't count as spent
+      spent: -items.filter((i) => i.type === "hold" && i.agreementId?.status === "completed").reduce((s, i) => s + i.amount, 0),
+      items,
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ message: "Couldn't load your credit history." });
   }
 });
+
+// Credits now only move through trades (see routes/agreement.js), so nobody can
+// hand out credits freely.
+router.post("/give", protect, (req, res) =>
+  res.status(410).json({ message: "Credits are paid by completing a trade in chat." })
+);
 
 export default router;
